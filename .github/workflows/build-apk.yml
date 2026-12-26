@@ -14,11 +14,52 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Pasang Logo Obsidian Studio
+      - name: Ekstrak ZIP & Cari Root Proyek Android
+        shell: bash
         run: |
-          mkdir -p app/src/main/res/drawable app/src/main/res/mipmap-anydpi-v26
+          find_settings() {
+            find "$1" -maxdepth 6 \( -name "settings.gradle" -o -name "settings.gradle.kts" -o -name "settings.gradle.dcl" \) ! -path "*/.git/*" ! -path "*/__MACOSX/*" | awk '{print gsub(/\//,"/"), $0}' | sort -n | head -n 1 | cut -d' ' -f2- || true
+          }
 
-          cat << 'EOF' > app/src/main/res/drawable/ic_launcher_background.xml
+          SETTINGS_FILE=$(find_settings ".")
+
+          if [ -z "$SETTINGS_FILE" ]; then
+            EXTRACT_DIR="./_project_src"
+            while IFS= read -r -d '' ZIP_FILE; do
+              echo "Mencoba ekstrak: $ZIP_FILE"
+              rm -rf "$EXTRACT_DIR"
+              mkdir -p "$EXTRACT_DIR"
+              rc=0
+              unzip -q -o "$ZIP_FILE" -d "$EXTRACT_DIR" || rc=$?
+              if [ "$rc" -gt 1 ]; then
+                echo "Peringatan: gagal ekstrak $ZIP_FILE (exit code $rc), lewati."
+                continue
+              fi
+              SETTINGS_FILE=$(find_settings "$EXTRACT_DIR")
+              if [ -n "$SETTINGS_FILE" ]; then
+                echo "Proyek Gradle ditemukan di dalam: $ZIP_FILE"
+                break
+              fi
+            done < <(find . -maxdepth 3 -iname "*.zip" ! -path "*/.git/*" ! -path "./_project_src/*" -print0)
+          fi
+
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: File settings.gradle / settings.gradle.kts tidak ditemukan (di folder maupun di dalam .zip)!"
+            echo "Isi repo saat ini:"
+            find . -maxdepth 3 ! -path "*/.git/*"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$SETTINGS_FILE" | sed 's|^\./||')
+          echo "Root proyek Gradle: $PROJECT_DIR"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Pasang Logo Obsidian Studio
+        shell: bash
+        run: |
+          mkdir -p "$PROJECT_DIR/app/src/main/res/drawable" "$PROJECT_DIR/app/src/main/res/mipmap-anydpi-v26"
+
+          cat << 'EOF' > "$PROJECT_DIR/app/src/main/res/drawable/ic_launcher_background.xml"
           <?xml version="1.0" encoding="utf-8"?>
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
               xmlns:aapt="http://schemas.android.com/aapt"
@@ -71,7 +112,7 @@ jobs:
           </vector>
           EOF
 
-          cat << 'EOF' > app/src/main/res/drawable/ic_launcher_foreground.xml
+          cat << 'EOF' > "$PROJECT_DIR/app/src/main/res/drawable/ic_launcher_foreground.xml"
           <?xml version="1.0" encoding="utf-8"?>
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
               xmlns:aapt="http://schemas.android.com/aapt"
@@ -244,7 +285,7 @@ jobs:
           </vector>
           EOF
 
-          cat << 'EOF' > app/src/main/res/drawable/ic_launcher_monochrome.xml
+          cat << 'EOF' > "$PROJECT_DIR/app/src/main/res/drawable/ic_launcher_monochrome.xml"
           <?xml version="1.0" encoding="utf-8"?>
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
               android:width="108dp"
@@ -266,7 +307,7 @@ jobs:
           </vector>
           EOF
 
-          cat << 'EOF' > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+          cat << 'EOF' > "$PROJECT_DIR/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml"
           <?xml version="1.0" encoding="utf-8"?>
           <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
               <background android:drawable="@drawable/ic_launcher_background" />
@@ -275,9 +316,9 @@ jobs:
           </adaptive-icon>
           EOF
 
-          cp app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+          cp "$PROJECT_DIR/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml" "$PROJECT_DIR/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml"
 
-          cat << 'EOF' > app/src/main/res/drawable/ic_stat_eq.xml
+          cat << 'EOF' > "$PROJECT_DIR/app/src/main/res/drawable/ic_stat_eq.xml"
           <?xml version="1.0" encoding="utf-8"?>
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
               android:width="24dp"
@@ -304,11 +345,11 @@ jobs:
           gradle-version: 8.9
 
       - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
+        run: cd "$PROJECT_DIR" && gradle assembleDebug --no-daemon
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: AI-Pro-Equalizer-Debug-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           
